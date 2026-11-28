@@ -13,7 +13,7 @@ Keep one live scene in OBS. When you open a game, Kosmik Layouts moves your came
 - **Manual control when you want it.** Show a layout once, or lock one on screen whatever you're playing, from the page, the tray icon or a hotkey.
 - **Safe.** It never creates, deletes or renames anything in OBS.
 
-The page is in Spanish or English and comes in three looks (Studio, Daylight, Pixel), shared with [Kosmik Voice](https://github.com/kosmik-code/kosmik-voice).
+The page is in Spanish or English and comes in three looks (Studio, Daylight, Pixel), shared with [Kosmik Voice](https://github.com/kosmik-code/kosmik-voice) and [Kosmik Stagehand](https://github.com/kosmik-code/kosmik-stagehand).
 
 ## What you need
 
@@ -26,7 +26,7 @@ The page is in Spanish or English and comes in three looks (Studio, Daylight, Pi
 2. Windows may say *"Windows protected your PC"*, because the installer isn't signed yet. Press **More info → Run anyway**.
 3. The control page opens in your browser. Kosmik Layouts now lives in the tray, next to the clock: click its icon to open the page again, right-click it to see what's on screen, pick a layout, quit, or stop it starting with Windows.
 
-It's tiny: about a 2 MB download, and a few MB of memory while it waits in the tray.
+It's tiny: about a 2.5 MB download, and a few MB of memory while it waits in the tray. To build and launch it yourself, see [Development](#development).
 
 ## Set it up
 
@@ -46,7 +46,7 @@ Now close the game and open it again: the scene follows. The **First steps** but
 - **Kosmik Voice too:** set its overlay's *Placement* to **Free box** and it becomes a normal source you can drag and resize, so each layout can put your voice overlay somewhere else.
 - **Which scene it controls:** whichever one is live, unless you pick one under **OBS connection › Behaviour**. There you can also set how long the slide animation lasts (0 = instant).
 - **Two-PC setups:** in **OBS connection**, choose *Manual* and type the streaming PC's address and the password from OBS's *Show Connect Info*. Run Kosmik Layouts on the gaming PC, since that's where it looks for games.
-- **It starts with Windows** and waits in the tray, so your layouts follow your games as soon as OBS is open. Turn that off from the tray icon.
+- **It starts with Windows** and waits in the tray, so your layouts follow your games as soon as OBS is open. Turn that off from the tray icon, and [Kosmik Stagehand](https://github.com/kosmik-code/kosmik-stagehand) can start it when OBS opens instead.
 - **Updates:** when there's a new version, the tray menu shows *Install update* and the page shows a banner with **Install now**. One click installs it and Kosmik Layouts restarts by itself; your layouts are kept.
 - **Your layouts** live in `%APPDATA%\Kosmik Layouts`.
 
@@ -111,14 +111,14 @@ $env:TAURI_SIGNING_PRIVATE_KEY = "$HOME\.tauri\kosmik-voice.key"
 cargo tauri build   # installer in app/target/release/bundle/nsis/
 ```
 
-Pushing a `v*` tag that matches the version in `app/Cargo.toml` builds and signs the installer on GitHub and publishes it with `latest.json` as a release (`.github/workflows/release.yml`); installed apps offer it from then on. The signing key lives outside the repository (`~/.tauri/kosmik-voice.key`, shared with Kosmik Voice, also the repository secret `TAURI_SIGNING_PRIVATE_KEY`). Keep a backup: without it, installed copies can't be updated automatically.
+Pushing a `v*` tag that matches the version in `app/Cargo.toml` builds and signs the installer on GitHub and publishes it with `latest.json` as a release (`.github/workflows/release.yml`); installed apps offer it from then on. The signing key lives outside the repository (`~/.tauri/kosmik-voice.key`, shared with Kosmik Voice and Kosmik Stagehand, also the repository secret `TAURI_SIGNING_PRIVATE_KEY`). Keep a backup: without it, installed copies can't be updated automatically.
 
 | Path | Role |
 |---|---|
 | `app/src/` | Rust app: tray, local server, OBS connection, game detection, layout storage and updates |
 | `app/tauri.conf.json`, `app/windows/hooks.nsh` | Installer settings; uninstall removes the autostart entry |
-| `public/` | Browser UI embedded in the Rust app (`kosmik-ui.*` is shared with Kosmik Voice; keep both copies identical) |
+| `public/` | Browser UI embedded in the Rust app (`kosmik-ui.*` is shared with Kosmik Voice and Kosmik Stagehand; keep all three copies identical) |
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE) © 2026 Kosmik
