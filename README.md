@@ -119,6 +119,10 @@ Pushing a `v*` tag that matches the version in `app/Cargo.toml` builds and signs
 | `app/tauri.conf.json`, `app/windows/hooks.nsh` | Installer settings; uninstall removes the autostart entry |
 | `public/` | Browser UI embedded in the Rust app (`kosmik-ui.*` is shared with Kosmik Voice and Kosmik Stagehand; keep all three copies identical) |
 
+## Support
+
+Kosmik Layouts is free, with nothing locked behind a donation. If you enjoy it and want to contribute something, there's a [Ko-fi](https://ko-fi.com/kosmikgg).
+
 ## License
 
 [MIT](LICENSE) © 2026 Kosmik
