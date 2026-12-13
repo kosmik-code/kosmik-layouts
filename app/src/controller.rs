@@ -371,6 +371,12 @@ impl Controller {
         }
     }
 
+    /// A layout's own hotkey: lock to it, or back to automatic when it is the one locked already.
+    pub async fn toggle_layout(self: &Arc<Self>, id: &str) {
+        let again = self.lock_id().as_deref() == Some(id);
+        self.set_lock(if again { None } else { Some(id) }).await;
+    }
+
     /// Hotkey: step through automatic -> each layout in list order -> automatic again.
     pub async fn lock_next(self: &Arc<Self>) {
         let ids: Vec<String> = self.store.profiles().iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();

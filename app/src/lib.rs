@@ -26,6 +26,14 @@ pub static PUBLIC: Dir<'static> = include_dir!("$CARGO_MANIFEST_DIR/../public");
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DEFAULT_PORT: u16 = 7430;
+/// The hotkey action that shows one layout: "layout:<id>".
+pub const LAYOUT_HOTKEY: &str = "layout:";
+
+/// (action id, layout name) for every layout.
+pub fn layout_hotkeys(profiles: &[serde_json::Value]) -> Vec<(String, String)> {
+    profiles.iter().filter_map(|p| Some((format!("{LAYOUT_HOTKEY}{}", p["id"].as_str()?), p["name"].as_str().unwrap_or("").to_string()))).collect()
+}
+
 /// What the global hotkeys can do, with their out-of-the-box keys (changeable on the page).
 pub static HOTKEYS: [hotkeys::Action; 2] = [
     hotkeys::Action { id: "lock", default: "Ctrl+Alt+Shift+L" },
@@ -102,6 +110,17 @@ pub async fn start(opts: Options) -> Result<App, StartError> {
 
     let store = Arc::new(store::Store::load(&opts.data_dir).map_err(other)?);
     let hotkeys = hotkeys::Hotkeys::load(&opts.data_dir, &HOTKEYS);
+    // One "show this layout" hotkey per layout, following the list as it changes.
+    let (s, hk) = (store.clone(), hotkeys.clone());
+    let mut revisions = store.revisions();
+    tokio::spawn(async move {
+        loop {
+            hk.set_extra(layout_hotkeys(&s.profiles()));
+            if revisions.changed().await.is_err() {
+                return;
+            }
+        }
+    });
 
     // Address and password: KL_OBS_URL / KL_OBS_PASSWORD, else what was typed on the page, else OBS's own settings.
     let obs = obs::ObsClient::new(Duration::from_secs(3), Duration::from_secs(5));

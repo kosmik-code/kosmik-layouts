@@ -221,7 +221,11 @@ fn run_hotkey(ctl: &Arc<Controller>, action: &str) {
     match action {
         "lock" => drop(tauri::async_runtime::spawn(async move { c.toggle_lock().await })),
         "next" => drop(tauri::async_runtime::spawn(async move { c.lock_next().await })),
-        _ => {}
+        a => {
+            if let Some(id) = a.strip_prefix(kosmik_layouts::LAYOUT_HOTKEY).map(String::from) {
+                drop(tauri::async_runtime::spawn(async move { c.toggle_layout(&id).await }));
+            }
+        }
     }
 }
 

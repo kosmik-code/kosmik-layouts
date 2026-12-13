@@ -276,6 +276,40 @@ async fn api(st: Arc<AppState>, req: Request) -> Res {
             ctl.set_lock(id.as_deref()).await;
             return st.ok(200);
         }
+        ("POST", "/api/import") => {
+            // Layouts from an exported file (the page reads it): each one is added, or replaces the
+            // layout with the same name. Settings, the default layout and hotkeys stay as they are.
+            let b = read_json(req).await?;
+            let list = b["profiles"].as_array().filter(|l| !l.is_empty()).cloned().ok_or_else(|| HttpError::new(400, "no layouts in the file"))?;
+            let (added, replaced) = st.save(
+                |d| {
+                    let (mut added, mut replaced) = (0, 0);
+                    for p in &list {
+                        let mut copy = p.clone();
+                        let name = copy["name"].as_str().unwrap_or("").trim().to_string();
+                        let same = |q: &Value| q["name"].as_str().is_some_and(|n| n.trim().to_lowercase() == name.to_lowercase());
+                        let profiles = profiles_mut(d);
+                        if let Some(existing) = profiles.iter_mut().find(|q| same(q)) {
+                            obj_mut(&mut copy).insert("id".into(), existing["id"].clone());
+                            *existing = copy;
+                            replaced += 1;
+                        } else {
+                            if profiles.len() >= MAX_PROFILES {
+                                return Err((400, format!("at most {MAX_PROFILES} layouts")));
+                            }
+                            let taken: Vec<String> = profiles.iter().filter_map(|q| q["id"].as_str().map(String::from)).collect();
+                            obj_mut(&mut copy).insert("id".into(), json!(slugify(&name, &taken)));
+                            profiles.push(copy);
+                            added += 1;
+                        }
+                    }
+                    Ok((added, replaced))
+                },
+                |_| {},
+            )?;
+            ctl.note("imported", json!({ "added": added, "replaced": replaced }), &format!("Imported layouts: {added} new, {replaced} replaced"));
+            return st.ok(200);
+        }
         ("POST", "/api/profiles") => {
             // New profile = the current OBS layout, captured now.
             let b = read_json(req).await?;
@@ -719,6 +753,26 @@ mod tests {
             .collect();
         assert_eq!(summary, [("main".into(), "Main".into(), 0), ("main-2".into(), "Main (2)".into(), 0)]);
         assert_eq!(s["profiles"][1]["items"], s["profiles"][0]["items"]);
+
+        // Import: same name replaces (keeping its id), a new name is added, a bad layout changes nothing.
+        let mut friend = s["profiles"][0].clone();
+        friend["id"] = json!("whatever");
+        friend["name"] = json!(" main ");
+        friend["processes"] = json!(["game.exe"]);
+        let mut other = friend.clone();
+        other["name"] = json!("Elden Ring");
+        let (status, s) = c.json(M::POST, "/api/import", Some(json!({ "profiles": [friend, other] }))).await;
+        assert_eq!(status, 200);
+        let summary: Vec<(String, String, usize)> = s["profiles"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| (p["id"].as_str().unwrap().into(), p["name"].as_str().unwrap().into(), p["processes"].as_array().unwrap().len()))
+            .collect();
+        assert_eq!(summary, [("main".into(), " main ".into(), 1), ("main-2".into(), "Main (2)".into(), 0), ("elden-ring".into(), "Elden Ring".into(), 1)]);
+        assert_eq!(c.json(M::POST, "/api/import", Some(json!({ "profiles": [{ "name": "Broken" }] }))).await.0, 400);
+        assert_eq!(c.json(M::POST, "/api/import", Some(json!({ "profiles": [] }))).await.0, 400);
+        assert_eq!(c.json(M::GET, "/api/state", None).await.1["profiles"].as_array().unwrap().len(), 3);
 
         let (status, shot) = c.json(M::GET, "/api/screenshot?w=320", None).await;
         assert_eq!(status, 200);

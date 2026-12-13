@@ -23,6 +23,7 @@
 label.check { display: flex; align-items: center; gap: 8px; cursor: pointer; }
 .msg { margin: 0; font-size: 13px; }
 .actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.transfer { margin-top: 14px; }
 .row-between { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .row-between h2 { margin: 0; }
 .row-between .hint { margin: 0; }

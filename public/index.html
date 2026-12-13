@@ -63,6 +63,11 @@
         </div>
         <p class="hint rule" data-i18n="layouts.rule">If several of your games are open, the one you started last wins. Switching windows changes nothing.</p>
         <div id="profiles" class="profiles"></div>
+        <div class="actions transfer">
+          <button type="button" class="small" id="export" data-i18n="btn.export" data-i18n-attr="title:btn.exportTitle" title="A file with every layout, to keep as a backup, move to another PC or share">Export layouts</button>
+          <button type="button" class="small" id="import" data-i18n="btn.import" data-i18n-attr="title:btn.importTitle" title="Add the layouts from an exported file">Import layouts…</button>
+          <input type="file" id="import-file" accept=".json,application/json" hidden>
+        </div>
       </section>
     </div>
 

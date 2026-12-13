@@ -1,7 +1,7 @@
 //! Configurable global hotkeys: which key combination does what, saved in hotkeys.json in the data
 //! folder. The tray app registers them with Windows (main.rs); this module keeps the choice, checks
 //! it, and holds what Windows said about it, for the page to show. Same file in Kosmik Voice and
-//! Kosmik Layouts; only the actions differ.
+//! Kosmik Layouts; only the actions differ (and Layouts adds one per layout, `set_extra`).
 
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -87,7 +87,9 @@ pub fn plugin_form(canonical: &str) -> String {
 pub struct Hotkeys {
     file: PathBuf,
     actions: &'static [Action],
-    /// (action id, key combination or "" for none), in the order of `actions`.
+    /// Actions that come and go (one per layout): (id, label for the page), no hotkey out of the box.
+    extra: Mutex<Vec<(String, String)>>,
+    /// (action id, key combination or "" for none): `actions` in order, then `extra`.
     keys: watch::Sender<Vec<(String, String)>>,
     /// Action id -> why Windows refused it ("taken").
     errors: Mutex<Map<String, Value>>,
@@ -119,6 +121,7 @@ impl Hotkeys {
         Arc::new(Hotkeys {
             file,
             actions,
+            extra: Mutex::new(Vec::new()),
             keys: watch::channel(keys).0,
             errors: Mutex::new(Map::new()),
             paused: watch::channel(false).0,
@@ -149,10 +152,38 @@ impl Hotkeys {
         self.changed.subscribe()
     }
 
+    /// Replaces the actions that come and go: (id, label). Their keys come from hotkeys.json; ones
+    /// that go away lose theirs (the file keeps them until the next change).
+    pub fn set_extra(&self, extra: Vec<(String, String)>) {
+        let mut current = lock(&self.extra);
+        if *current == extra {
+            return;
+        }
+        let saved: Value = std::fs::read_to_string(&self.file).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+        let old = self.keys();
+        let mut next: Vec<(String, String)> = old.iter().filter(|(id, _)| self.actions.iter().any(|a| a.id == id)).cloned().collect();
+        for (id, _) in &extra {
+            let key = old
+                .iter()
+                .find(|(a, _)| a == id)
+                .map(|(_, k)| k.clone())
+                .or_else(|| saved.get(id).and_then(Value::as_str).and_then(|k| normalize(k).ok()))
+                .unwrap_or_default();
+            // A key another action took meanwhile stays with that one.
+            let key = if !key.is_empty() && next.iter().any(|(_, k)| *k == key) { String::new() } else { key };
+            next.push((id.clone(), key));
+        }
+        *current = extra;
+        drop(current);
+        lock(&self.errors).retain(|id, _| next.iter().any(|(a, _)| a == id));
+        self.keys.send_replace(next);
+        self.changed.send_modify(|n| *n += 1);
+    }
+
     /// Changes one action's key ("" = none) and saves. Errors: "unknown_action", "needs_modifier",
     /// "unsupported_key", "in_use_here" (another action of this app has it), "io".
     pub fn set(&self, id: &str, key: &str) -> Result<String, &'static str> {
-        if !self.actions.iter().any(|a| a.id == id) {
+        if !self.actions.iter().any(|a| a.id == id) && !lock(&self.extra).iter().any(|(a, _)| a == id) {
             return Err("unknown_action");
         }
         let key = normalize(key)?;
@@ -188,15 +219,15 @@ impl Hotkeys {
         }
     }
 
-    /// For the page: [{ id, key, default, error }] in action order.
+    /// For the page: [{ id, key, default, error }] in action order, then the extra ones with their
+    /// `label` (and "" as default).
     pub fn view(&self) -> Value {
         let errors = lock(&self.errors).clone();
-        Value::Array(
-            self.actions
-                .iter()
-                .map(|a| json!({ "id": a.id, "key": self.key(a.id), "default": a.default, "error": errors.get(a.id).cloned().unwrap_or(Value::Null) }))
-                .collect(),
-        )
+        let error = |id: &str| errors.get(id).cloned().unwrap_or(Value::Null);
+        let fixed = self.actions.iter().map(|a| json!({ "id": a.id, "key": self.key(a.id), "default": a.default, "error": error(a.id) }));
+        let extra = lock(&self.extra).clone();
+        let extra = extra.iter().map(|(id, label)| json!({ "id": id, "key": self.key(id), "default": "", "label": label, "error": error(id) }));
+        Value::Array(fixed.chain(extra).collect())
     }
 
     pub fn paused(&self) -> bool {
@@ -278,6 +309,26 @@ mod tests {
         let again = Hotkeys::load(dir.path(), &ACTIONS);
         assert_eq!(again.key("hide"), "", "turned off stays off after a restart");
         assert_eq!(again.key("next"), "Ctrl+Alt+Shift+N");
+    }
+
+    #[test]
+    fn extra_actions_come_and_go_with_their_saved_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("hotkeys.json"), r#"{ "hide": "Alt+1", "layout:a": "alt+2", "layout:b": "Alt+1" }"#).unwrap();
+        let hk = Hotkeys::load(dir.path(), &ACTIONS);
+        assert_eq!(hk.set("layout:a", "Alt+3"), Err("unknown_action"), "not an action until it is listed");
+        hk.set_extra(vec![("layout:a".into(), "A".into()), ("layout:b".into(), "B".into())]);
+        assert_eq!(hk.key("layout:a"), "Alt+2", "its saved key comes back");
+        assert_eq!(hk.key("layout:b"), "", "a key another action has stays with that one");
+        assert_eq!(hk.view()[2], json!({ "id": "layout:a", "key": "Alt+2", "default": "", "label": "A", "error": null }));
+        assert_eq!(hk.set("layout:b", "Alt+2"), Err("in_use_here"));
+        assert_eq!(hk.set("layout:b", "Alt+4"), Ok("Alt+4".into()));
+        hk.set_extra(vec![("layout:b".into(), "B".into())]);
+        assert_eq!(hk.keys().iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["hide", "next", "layout:b"]);
+        assert_eq!(hk.set("layout:a", "Alt+3"), Err("unknown_action"), "gone with its layout");
+        let again = Hotkeys::load(dir.path(), &ACTIONS);
+        again.set_extra(vec![("layout:b".into(), "B".into())]);
+        assert_eq!(again.key("layout:b"), "Alt+4", "kept after a restart");
     }
 
     #[tokio::test]

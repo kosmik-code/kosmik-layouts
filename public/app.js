@@ -770,6 +770,49 @@ $("#anim-range").addEventListener("input", (e) => ($("#anim").value = e.target.v
 $("#anim-range").addEventListener("change", (e) => saveSettings({ animateMs: Number(e.target.value) }));
 $("#auto").addEventListener("click", () => api("/api/lock", "POST", { id: null }));
 
+// ---------------------------------------------------------------- export / import
+
+/** Every layout in one file, for a backup, another PC or a friend. */
+$("#export").addEventListener("click", () => {
+  if (!S?.profiles.length) return toast(t("transfer.none"), "bad");
+  const doc = { app: "kosmik-layouts", version: 1, exported: new Date().toISOString(), profiles: S.profiles };
+  const url = URL.createObjectURL(new Blob([`${JSON.stringify(doc, null, 2)}\n`], { type: "application/json" }));
+  const a = h("a", { href: url, download: `kosmik-layouts-${doc.exported.slice(0, 10)}.json` });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+$("#import").addEventListener("click", () => $("#import-file").click());
+
+/** Adds the file's layouts; one with the same name as an existing layout replaces it (asked first). */
+$("#import-file").addEventListener("change", async (e) => {
+  const file = e.target.files?.[0];
+  e.target.value = "";
+  if (!file || !S) return;
+  try {
+    let doc = null;
+    try {
+      doc = JSON.parse(await file.text());
+    } catch {
+      // not JSON: same message as a file from somewhere else
+    }
+    const list = doc?.app === "kosmik-layouts" && Array.isArray(doc.profiles) ? doc.profiles : [];
+    if (!list.length) return toast(t("transfer.notOurs"), "bad");
+    const key = (n) => String(n ?? "").trim().toLowerCase();
+    const mine = new Set(S.profiles.map((p) => key(p.name)));
+    const replaced = list.filter((p) => mine.has(key(p.name))).map((p) => p.name);
+    let question = t("transfer.confirm", { n: list.length });
+    if (replaced.length) question += `\n\n${t("transfer.replaces", { list: replaced.join(", ") })}`;
+    if (!confirm(question)) return;
+    await api("/api/import", "POST", { profiles: list });
+    toast(t("transfer.done", { n: list.length }));
+  } catch (err) {
+    toast(t("transfer.failed", { error: err.message }), "bad");
+  }
+});
+
 // ---------------------------------------------------------------- hotkeys (the installed app only)
 
 const HK_LABELS = { lock: "hk.lock", next: "hk.next" };
@@ -848,7 +891,7 @@ function renderHotkeys(force = false) {
     const capturing = hkCapture === k.id;
     const err = capturing ? hkError : k.error;
     return h("div", { class: "hk-row" },
-      h("span", { class: "hk-label", text: t(HK_LABELS[k.id] ?? k.id) }),
+      h("span", { class: "hk-label", text: k.label != null ? t("hk.layout", { name: k.label }) : t(HK_LABELS[k.id] ?? k.id) }),
       capturing
         ? h("span", { class: "hk-keys capturing", id: "hk-capture", tabindex: "-1", role: "status", text: t("hk.press") })
         : h("span", { class: "hk-keys" }, ...keyCaps(k.key)),
@@ -856,7 +899,7 @@ function renderHotkeys(force = false) {
         capturing
           ? h("button", { type: "button", class: "small", text: t("hk.cancel"), onclick: () => endCapture() })
           : h("button", { type: "button", class: "small", text: t("hk.change"), disabled: hkCapture != null, onclick: () => startCapture(k.id) }),
-        !capturing && k.key !== k.default ? h("button", { type: "button", class: "small", text: t("hk.default", { key: k.default }), onclick: () => setHotkey(k.id, k.default) }) : null,
+        !capturing && k.default && k.key !== k.default ? h("button", { type: "button", class: "small", text: t("hk.default", { key: k.default }), onclick: () => setHotkey(k.id, k.default) }) : null,
         !capturing && k.key ? h("button", { type: "button", class: "small", text: t("hk.off"), onclick: () => setHotkey(k.id, "") }) : null,
       ),
       err ? h("p", { class: "msg tone-bad hk-error", text: t(`hk.err.${err}`) }) : null,

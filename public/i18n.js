@@ -113,6 +113,7 @@ const ES = {
   "hk.anywhere": "Funcionan en cualquier lado, también adentro de un juego. La acción «Tecla de acceso rápido» de un Stream Deck puede apretarlos por vos.",
   "hk.lock": "Fijar el layout en pantalla / volver a automático",
   "hk.next": "Siguiente layout (después del último, automático)",
+  "hk.layout": "Mostrar «{name}» (otra vez: automático)",
   "hk.none": "sin atajo",
   "hk.press": "Apretá la combinación nueva… (Esc cancela)",
   "hk.change": "Cambiar",
@@ -240,6 +241,17 @@ const ES = {
   "settings.sceneHint": "Los layouts mueven fuentes solo dentro de esta escena.",
   "settings.saved": "Ajuste guardado",
   "log.duplicated": "{name} duplicado como {copy}",
+  "log.imported": "Layouts importados: {added} nuevos, {replaced} reemplazados",
+  "btn.export": "Exportar layouts",
+  "btn.exportTitle": "Un archivo con todos los layouts, para guardar de respaldo, pasar a otra PC o compartir",
+  "btn.import": "Importar layouts…",
+  "btn.importTitle": "Sumar los layouts de un archivo exportado",
+  "transfer.none": "Todavía no hay layouts para exportar.",
+  "transfer.notOurs": "Ese archivo no es una exportación de Kosmik Layouts.",
+  "transfer.confirm": "¿Importar {n} layouts de este archivo?",
+  "transfer.replaces": "Estos reemplazan a los que tienen el mismo nombre: {list}",
+  "transfer.done": "{n} layouts importados",
+  "transfer.failed": "No se pudo importar: {error}",
 };
 
 const EN = {
@@ -356,6 +368,7 @@ const EN = {
   "hk.anywhere": "Work anywhere, even inside a game. A Stream Deck's “Hotkey” action can press them for you.",
   "hk.lock": "Lock the layout on screen / back to automatic",
   "hk.next": "Next layout (after the last one, automatic)",
+  "hk.layout": "Show “{name}” (again: automatic)",
   "hk.none": "no hotkey",
   "hk.press": "Press the new combination… (Esc cancels)",
   "hk.change": "Change",
@@ -483,6 +496,17 @@ const EN = {
   "settings.sceneHint": "Layouts move sources inside this scene only.",
   "settings.saved": "Setting saved",
   "log.duplicated": "Duplicated {name} as {copy}",
+  "log.imported": "Imported layouts: {added} new, {replaced} replaced",
+  "btn.export": "Export layouts",
+  "btn.exportTitle": "A file with every layout, to keep as a backup, move to another PC or share",
+  "btn.import": "Import layouts…",
+  "btn.importTitle": "Add the layouts from an exported file",
+  "transfer.none": "There are no layouts to export yet.",
+  "transfer.notOurs": "That file isn't a Kosmik Layouts export.",
+  "transfer.confirm": "Import {n} layouts from this file?",
+  "transfer.replaces": "These replace the ones with the same name: {list}",
+  "transfer.done": "Imported {n} layouts",
+  "transfer.failed": "Couldn't import: {error}",
 };
 
 const DICTS = { es: ES, en: EN };
