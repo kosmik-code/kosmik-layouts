@@ -112,6 +112,7 @@ document.querySelectorAll("#lang-switch button").forEach((b) => b.addEventListen
 
 const TABS = ["layouts", "obs"];
 function setTab(next, focus = false) {
+  if (next !== tab) cancelCapture();
   tab = TABS.includes(next) ? next : "layouts";
   document.querySelectorAll("[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== tab));
   document.querySelectorAll(".tabs a").forEach((a) => {
@@ -160,9 +161,10 @@ function apply(state) {
   $("#detected").textContent = S.detected ? nameOf(S.detected) : t("now.noGame");
   $("#active").textContent = S.active ? nameOf(S.active) : st === "connected" ? t("now.noLayout") : "—";
   $("#scene-now").textContent = S.scene || t("now.liveScene");
-  $("#mode").textContent = S.lock ? t("now.locked", { name: nameOf(S.lock) }) : t("now.auto");
-  $("#mode").className = S.lock ? "tone-warn" : "";
-  $("#auto").hidden = !S.lock;
+  const override = online() && S.active && S.wanted && S.active !== S.wanted;
+  $("#mode").textContent = S.lock ? t("now.locked", { name: nameOf(S.lock) }) : override ? t("now.target", { name: nameOf(S.wanted) }) : t("now.auto");
+  $("#mode").className = S.lock || override ? "tone-warn" : "";
+  $("#auto").hidden = !S.lock && !override;
   $("#new-submit").disabled = st !== "connected";
   $("#layouts-count").textContent = S.profiles.length ? t("layouts.count", { n: S.profiles.length }) : "";
 
@@ -333,7 +335,10 @@ function profileCard(p, connected) {
     try {
       await fn();
     } catch (e) {
-      flash(msg, e.message, "bad");
+      const key = `error.${e.data?.error}`;
+      const message = has(key) ? t(key) : e.message;
+      if (msg.isConnected) flash(msg, message, "bad");
+      else toast(message, "bad");
     }
   };
   const names = Object.keys(p.items);
@@ -368,8 +373,13 @@ function profileCard(p, connected) {
         ? h("button", { type: "button", class: "active", onclick: run(() => api("/api/lock", "POST", { id: null })), text: t("btn.unlock") })
         : h("button", { type: "button", onclick: run(() => api("/api/lock", "POST", { id: p.id })), text: t("btn.lock"), title: t("btn.lockTitle") }),
       h("button", { type: "button", disabled: !connected, title: t("btn.updateTitle"), onclick: run(async () => {
-        if (!confirm(t("confirm.update", { name: p.name }))) return;
-        await api(`/api/profiles/${p.id}/capture`, "POST");
+        const path = `/api/profiles/${p.id}/capture`;
+        const review = await api(path);
+        const removed = names.filter((name) => !review.sources.includes(name));
+        let question = t("confirm.update", { name: p.name, scene: review.scene });
+        if (removed.length) question += `\n\n${t("confirm.removed", { n: removed.length, names: removed.join(", ") })}`;
+        if (!confirm(question)) return;
+        await api(path, "POST", review);
         toast(t("toast.updated", { name: p.name }));
       }), text: t("btn.update") }),
       h("details", { class: "k-menu more" },
@@ -380,7 +390,7 @@ function profileCard(p, connected) {
             toast(t("toast.default", { name: p.name }));
           }), text: t("btn.makeDefault") }),
           h("button", { type: "button", onclick: run(async () => {
-            await api(`/api/profiles/${p.id}/duplicate`, "POST", { name: t("card.copyName", { name: p.name }).slice(0, 60) });
+            await api(`/api/profiles/${p.id}/duplicate`, "POST", { name: t("card.copyName", { name: p.name }) });
             toast(t("toast.duplicated", { name: p.name }));
           }), text: t("btn.duplicate"), title: t("btn.duplicateTitle") }),
           h("button", { type: "button", class: "danger", onclick: run(async () => {
@@ -550,17 +560,24 @@ async function liveTick() {
     } else {
       liveBusy = true;
       try {
-        const shot = await (await fetch(`/api/screenshot?w=${Math.min(960, Math.round($("#screen").clientWidth * devicePixelRatio) || 640)}`)).json();
-        if (shot.image) {
+        const shot = await api(`/api/screenshot?w=${Math.min(960, Math.round($("#screen").clientWidth * devicePixelRatio) || 640)}`);
+        if (!shot.image) throw new Error("Missing scene image");
+        if (online() && !livePaused() && (!S.scene || shot.scene === S.scene)) {
           img.src = shot.image;
           img.alt = t("live.alt", { scene: shot.scene });
           img.hidden = false;
           empty.hidden = true;
           const c = S?.canvas;
-          $("#screen-caption").textContent = [shot.scene, c ? `${c.width}×${c.height}` : ""].filter(Boolean).join(" · ");
+          const different = shot.program && shot.program !== shot.scene;
+          const caption = $("#screen-caption");
+          caption.classList.toggle("tone-warn", Boolean(different));
+          caption.textContent = [shot.scene, different ? t("live.program", { name: shot.program }) : "", c ? `${c.width}×${c.height}` : ""].filter(Boolean).join(" · ");
         }
       } catch {
-        // next tick tries again
+        img.hidden = true;
+        empty.hidden = false;
+        empty.textContent = t("live.unavailable");
+        $("#screen-caption").textContent = "";
       } finally {
         liveBusy = false;
       }
@@ -658,7 +675,8 @@ function renderConn() {
           d.enabled ? null : h("p", { class: "hint", text: t("help.enable") }))
       : h("div", { class: "detected-box bad" },
           h("strong", { text: t("conn.notFound") }),
-          h("p", { class: "hint", text: t("conn.notFoundHint") })),
+          h("p", { class: "hint", text: t("conn.notFoundHint") }),
+          h("p", { class: "hint", text: t("help.enable") })),
   );
 }
 
@@ -768,7 +786,7 @@ $("#default").addEventListener("change", (e) => saveSettings({ defaultProfile: e
 $("#anim").addEventListener("change", (e) => saveSettings({ animateMs: Math.max(0, Math.min(3000, Math.round(Number(e.target.value) || 0))) }));
 $("#anim-range").addEventListener("input", (e) => ($("#anim").value = e.target.value));
 $("#anim-range").addEventListener("change", (e) => saveSettings({ animateMs: Number(e.target.value) }));
-$("#auto").addEventListener("click", () => api("/api/lock", "POST", { id: null }));
+$("#auto").addEventListener("click", () => api("/api/lock", "POST", { id: null }).catch((err) => toast(err.message, "bad")));
 
 // ---------------------------------------------------------------- export / import
 
@@ -802,8 +820,10 @@ $("#import-file").addEventListener("change", async (e) => {
     if (!list.length) return toast(t("transfer.notOurs"), "bad");
     const key = (n) => String(n ?? "").trim().toLowerCase();
     const mine = new Set(S.profiles.map((p) => key(p.name)));
-    const replaced = list.filter((p) => mine.has(key(p.name))).map((p) => p.name);
+    const names = new Map(list.map((profile) => [key(profile.name), profile.name]));
+    const replaced = [...names].filter(([name]) => mine.has(name)).map(([, name]) => name);
     let question = t("transfer.confirm", { n: list.length });
+    if (names.size < list.length) question += `\n\n${t("transfer.duplicates")}`;
     if (replaced.length) question += `\n\n${t("transfer.replaces", { list: replaced.join(", ") })}`;
     if (!confirm(question)) return;
     await api("/api/import", "POST", { profiles: list });
@@ -848,27 +868,48 @@ async function setHotkey(id, key) {
   }
 }
 
+let captureTimer;
+let pauseRequest = Promise.resolve();
+
+function pauseHotkeys(paused) {
+  pauseRequest = pauseRequest.then(() => api("/api/hotkeys/pause", "POST", { paused })).catch(() => {});
+  return pauseRequest;
+}
+
 async function startCapture(id) {
   hkCapture = id;
   hkError = null;
   renderHotkeys(true);
   // Let go of the hotkeys meanwhile, so even the current combination reaches this page.
-  await api("/api/hotkeys/pause", "POST", { paused: true }).catch(() => {});
-  $("#hk-capture")?.focus();
+  captureTimer = setTimeout(cancelCapture, 30000);
+  await pauseHotkeys(true);
+  if (hkCapture === id) $("#hk-capture")?.focus();
 }
 
-async function endCapture() {
+async function endCapture(restoreFocus = true) {
+  clearTimeout(captureTimer);
   const was = hkCapture;
   hkCapture = null;
   renderHotkeys(true);
-  if (was) await api("/api/hotkeys/pause", "POST", { paused: false }).catch(() => {});
+  if (!was) return;
+  if (restoreFocus) $(`[data-change-key="${CSS.escape(was)}"]`)?.focus();
+  await pauseHotkeys(false);
 }
+
+function cancelCapture() {
+  if (hkCapture) endCapture(false);
+}
+
+window.addEventListener("blur", cancelCapture);
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) cancelCapture();
+});
 
 window.addEventListener("keydown", (e) => {
   if (!hkCapture) return;
   e.preventDefault();
   e.stopPropagation();
-  if (e.key === "Escape") return endCapture();
+  if (e.key === "Escape" || e.key === "Tab") return endCapture();
   if (["Control", "Alt", "Shift", "Meta", "AltGraph", "OS"].includes(e.key)) return; // wait for the real key
   const combo = comboFromEvent(e);
   if (!combo) {
@@ -898,7 +939,7 @@ function renderHotkeys(force = false) {
       h("span", { class: "hk-actions" },
         capturing
           ? h("button", { type: "button", class: "small", text: t("hk.cancel"), onclick: () => endCapture() })
-          : h("button", { type: "button", class: "small", text: t("hk.change"), disabled: hkCapture != null, onclick: () => startCapture(k.id) }),
+          : h("button", { type: "button", class: "small", "data-change-key": k.id, text: t("hk.change"), disabled: hkCapture != null, onclick: () => startCapture(k.id) }),
         !capturing && k.default && k.key !== k.default ? h("button", { type: "button", class: "small", text: t("hk.default", { key: k.default }), onclick: () => setHotkey(k.id, k.default) }) : null,
         !capturing && k.key ? h("button", { type: "button", class: "small", text: t("hk.off"), onclick: () => setHotkey(k.id, "") }) : null,
       ),

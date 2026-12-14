@@ -194,6 +194,17 @@ impl AppState {
     }
 }
 
+fn unique_name(base: &str, taken: &HashSet<String>) -> String {
+    let mut name = utf16_take(base.trim(), 60);
+    let mut number = 2;
+    while taken.contains(&name.trim().to_lowercase()) {
+        let suffix = format!(" ({number})");
+        name = utf16_take(base.trim(), 60 - suffix.len()) + &suffix;
+        number += 1;
+    }
+    name
+}
+
 fn bad_gateway(e: crate::obs::ObsError) -> HttpError {
     HttpError::new(502, &e.message)
 }
@@ -284,11 +295,19 @@ async fn api(st: Arc<AppState>, req: Request) -> Res {
             let (added, replaced) = st.save(
                 |d| {
                     let (mut added, mut replaced) = (0, 0);
+                    let profiles = profiles_mut(d);
+                    let mut reserved: HashSet<_> = profiles.iter().chain(&list)
+                        .filter_map(|profile| profile["name"].as_str()).map(|name| name.trim().to_lowercase()).collect();
+                    let mut seen = HashSet::new();
                     for p in &list {
                         let mut copy = p.clone();
-                        let name = copy["name"].as_str().unwrap_or("").trim().to_string();
+                        let mut name = copy["name"].as_str().unwrap_or("").trim().to_string();
+                        if !name.is_empty() && !seen.insert(name.to_lowercase()) {
+                            name = unique_name(&name, &reserved);
+                            reserved.insert(name.to_lowercase());
+                            copy["name"] = json!(name);
+                        }
                         let same = |q: &Value| q["name"].as_str().is_some_and(|n| n.trim().to_lowercase() == name.to_lowercase());
-                        let profiles = profiles_mut(d);
                         if let Some(existing) = profiles.iter_mut().find(|q| same(q)) {
                             obj_mut(&mut copy).insert("id".into(), existing["id"].clone());
                             *existing = copy;
@@ -348,15 +367,16 @@ async fn api(st: Arc<AppState>, req: Request) -> Res {
             let src = ctl.profile(&id).ok_or_else(|| HttpError::new(404, "unknown profile"))?;
             let b = read_json(req).await.unwrap_or_else(|_| json!({}));
             let src_name = src["name"].as_str().unwrap_or("").to_string();
-            let wanted = if truthy(&b["name"]) { js_string(&b["name"]) } else { format!("{src_name} (2)") };
-            let name = utf16_take(wanted.trim(), 60);
-            st.save(
+            let wanted = if truthy(&b["name"]) { js_string(&b["name"]) } else { src_name.clone() };
+            let name = st.save(
                 |d| {
                     let profiles = profiles_mut(d);
                     if profiles.len() >= MAX_PROFILES {
                         return Err((400, format!("at most {MAX_PROFILES} layouts")));
                     }
                     let taken: Vec<String> = profiles.iter().filter_map(|p| p["id"].as_str().map(String::from)).collect();
+                    let names = profiles.iter().filter_map(|profile| profile["name"].as_str()).map(|name| name.trim().to_lowercase()).collect();
+                    let name = unique_name(&wanted, &names);
                     let mut copy = src.clone();
                     let o = obj_mut(&mut copy);
                     o.insert("id".into(), json!(slugify(&name, &taken)));
@@ -364,19 +384,32 @@ async fn api(st: Arc<AppState>, req: Request) -> Res {
                     o.insert("processes".into(), json!([]));
                     let at = profiles.iter().position(|p| p["id"].as_str() == Some(id.as_str())).map_or(0, |i| i + 1);
                     profiles.insert(at, copy);
-                    Ok(())
+                    Ok(name)
                 },
                 |_| {},
             )?;
             ctl.note("duplicated", json!({ "name": src_name, "copy": name }), &format!("Duplicated {src_name} as {name}"));
             st.ok(201)
         }
-        ("POST", "capture") => {
+        ("GET" | "POST", "capture") => {
             if ctl.profile(&id).is_none() {
                 return Err(HttpError::new(404, "unknown profile"));
             }
             st.need_obs()?;
+            let expected = if method == "POST" && req.headers().contains_key(header::CONTENT_TYPE) {
+                read_json(req).await?
+            } else {
+                Value::Null
+            };
             let (scene, mut items, canvas) = ctl.capture().await.map_err(bad_gateway)?;
+            let mut sources: Vec<_> = items.keys().cloned().collect();
+            sources.sort();
+            if method == "GET" {
+                return Ok(json_reply(200, &json!({ "scene": scene, "sources": sources })));
+            }
+            if expected.get("scene").is_some() && (expected["scene"] != scene || expected["sources"] != json!(sources)) {
+                return Err(HttpError::new(409, "scene_changed"));
+            }
             let c2 = ctl.clone();
             let id2 = id.clone();
             st.save(
@@ -447,7 +480,10 @@ async fn api(st: Arc<AppState>, req: Request) -> Res {
                 return Err(HttpError::new(404, "unknown profile"));
             }
             st.need_obs()?;
-            ctl.queued(ctl.apply_now(&id, "applied by hand")).await.map_err(bad_gateway)?;
+            let result = ctl.queued(ctl.apply_now(&id, "applied by hand")).await.map_err(bad_gateway)?;
+            if result.cancelled {
+                return Err(HttpError::new(409, "layout switch superseded"));
+            }
             st.ok(200)
         }
         _ => Err(HttpError::new(404, "not found")),
@@ -675,7 +711,17 @@ mod tests {
         assert_eq!(s["profiles"][0]["name"], "Elden");
         assert_eq!(s["profiles"][0]["items"]["Alerts"]["include"], false);
 
-        let (_, s) = c.json(M::POST, "/api/profiles/elden-ring/capture", None).await;
+        let capture = "/api/profiles/elden-ring/capture";
+        let (status, review) = c.json(M::GET, capture, None).await;
+        assert_eq!(status, 200);
+        assert_eq!(review["scene"], "En Vivo");
+        assert_eq!(review["sources"].as_array().unwrap().len(), 4);
+        fake.st().program = "BRB".into();
+        assert_eq!(c.json(M::POST, capture, Some(review.clone())).await.0, 409);
+        assert_eq!(c.json(M::GET, "/api/state", None).await.1["profiles"][0]["items"], s["profiles"][0]["items"]);
+        fake.st().program = "En Vivo".into();
+        assert_eq!(c.json(M::POST, capture, Some(review)).await.0, 200);
+        let (_, s) = c.json(M::POST, capture, None).await;
         assert_eq!(s["profiles"][0]["items"]["Alerts"]["include"], false, "re-capture keeps exclusions");
 
         let (status, _) = c.json(M::POST, "/api/profiles", Some(json!({ "name": "x", "processes": ["bad/name"] }))).await;
@@ -774,9 +820,27 @@ mod tests {
         assert_eq!(c.json(M::POST, "/api/import", Some(json!({ "profiles": [] }))).await.0, 400);
         assert_eq!(c.json(M::GET, "/api/state", None).await.1["profiles"].as_array().unwrap().len(), 3);
 
+        let mut first = s["profiles"][0].clone();
+        first["name"] = json!("Camera");
+        let mut second = first.clone();
+        second["name"] = json!(" camera ");
+        second["processes"] = json!(["other.exe"]);
+        let mut third = first.clone();
+        third["name"] = json!("Camera (2)");
+        let (status, imported) = c.json(M::POST, "/api/import", Some(json!({ "profiles": [first, second, third] }))).await;
+        assert_eq!(status, 200);
+        assert_eq!(imported["profiles"][3]["name"], "Camera");
+        assert_eq!(imported["profiles"][4]["name"], "camera (3)");
+        assert_eq!(imported["profiles"][4]["processes"], json!(["other.exe"]));
+        assert_eq!(imported["profiles"][5]["name"], "Camera (2)");
+        let (status, duplicated) = c.json(M::POST, "/api/profiles/main/duplicate", None).await;
+        assert_eq!(status, 201);
+        assert_eq!(duplicated["profiles"][1]["name"], "main (3)");
+
         let (status, shot) = c.json(M::GET, "/api/screenshot?w=320", None).await;
         assert_eq!(status, 200);
         assert_eq!(shot["scene"], "Live");
+        assert_eq!(shot["program"], "Live");
         use base64::Engine;
         let b64 = shot["image"].as_str().unwrap().split(',').nth(1).unwrap();
         assert_eq!(base64::engine::general_purpose::STANDARD.decode(b64).unwrap(), b"Live@320");

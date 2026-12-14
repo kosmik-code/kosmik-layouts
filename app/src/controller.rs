@@ -243,12 +243,13 @@ impl Controller {
 
     /// A small JPEG of what the controlled scene shows right now, as a data: URL.
     pub async fn screenshot(&self, width: Option<&str>) -> Result<Value, ObsError> {
-        let scene = self.scene_name().await?;
+        let program = self.program_scene().await?;
+        let scene = self.store.with(|data| data["scene"].as_str().filter(|name| !name.is_empty()).unwrap_or(&program).to_string());
         let n = width.map(|w| js_number(&Value::String(w.into()))).unwrap_or(0.0);
         let n = if n.is_nan() || n == 0.0 { 640.0 } else { n };
         let w = ((n + 0.5).floor()).clamp(160.0, 1280.0) as i64;
         let r = self.obs.call("GetSourceScreenshot", json!({ "sourceName": scene, "imageFormat": "jpg", "imageWidth": w, "imageCompressionQuality": 70 })).await?;
-        Ok(json!({ "scene": scene, "image": r["imageData"] }))
+        Ok(json!({ "scene": scene, "program": program, "image": r["imageData"] }))
     }
 
     /// The scene profiles act on: the chosen one, or whatever is live in OBS right now.
@@ -257,6 +258,10 @@ impl Controller {
         if !chosen.is_empty() {
             return Ok(chosen);
         }
+        self.program_scene().await
+    }
+
+    async fn program_scene(&self) -> Result<String, ObsError> {
         let r = self.obs.call("GetCurrentProgramScene", json!({})).await?;
         let name = if r["currentProgramSceneName"].is_null() { &r["sceneName"] } else { &r["currentProgramSceneName"] };
         Ok(crate::js::js_string(name))
@@ -277,7 +282,10 @@ impl Controller {
     pub async fn sync(self: &Arc<Self>, reason: &str) {
         self.retry_gen.fetch_add(1, Ordering::SeqCst);
         let _turn = self.queue.lock().await;
-        let Some(id) = self.wanted() else { return };
+        let Some(id) = self.wanted() else {
+            self.lock().applied_for = None;
+            return;
+        };
         {
             let mut st = self.lock();
             if st.applied_for.as_deref() == Some(id.as_str()) || !self.obs.connected() {
@@ -328,6 +336,7 @@ impl Controller {
         let animate = self.store.with(|d| d["animateMs"].as_u64().unwrap_or(0));
         let r = apply_layout(&self.obs, &scene, &p["items"], animate, self.animate_frames, &self.generation).await?;
         if r.cancelled {
+            self.forget_applied();
             return Ok(r);
         }
         self.lock().active = Some(id.to_string());
@@ -347,7 +356,14 @@ impl Controller {
 
     pub async fn set_lock(self: &Arc<Self>, id: Option<&str>) {
         let locked = id.filter(|i| !i.is_empty()).and_then(|i| self.profile(i));
-        self.lock().lock = locked.as_ref().and_then(|p| p["id"].as_str().map(String::from));
+        {
+            let mut state = self.lock();
+            state.lock = locked.as_ref().and_then(|profile| profile["id"].as_str().map(String::from));
+            state.applied_for = None;
+        }
+        if self.wanted().is_some() {
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
         match locked {
             Some(p) => {
                 let name = p["name"].as_str().unwrap_or("").to_string();
@@ -524,6 +540,16 @@ pub mod tests {
             .unwrap();
         ctl.sync("profiles changed").await;
         assert_eq!(avatar_x(&fake), 42.0);
+
+        ctl.queued(ctl.apply_now("chatting", "applied by hand")).await.unwrap();
+        ctl.sync("profiles changed").await;
+        assert_eq!(avatar_x(&fake), 960.0);
+        ctl.toggle_layout("elden").await;
+        assert_eq!(ctl.lock_id().as_deref(), Some("elden"));
+        assert_eq!(avatar_x(&fake), 1700.0);
+        ctl.queued(ctl.apply_now("chatting", "applied by hand")).await.unwrap();
+        ctl.set_lock(None).await;
+        assert_eq!(avatar_x(&fake), 1700.0);
 
         ctl.set_lock(Some("chatting")).await;
         until(3000, || ctl.active().as_deref() == Some("chatting")).await;
